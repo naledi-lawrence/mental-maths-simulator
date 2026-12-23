@@ -226,7 +226,7 @@
               fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </span>
-    <span><strong>Demo Soft-Launch</strong> — Use arbitrary info (do not enter real student numbers).</span>
+    <span><strong>Demo Soft Launch</strong> — Please use arbitrary/dummy info (no real student numbers required).</span>
   </header>
 
   <!-- Inline Notification Banner (replaces browser alert) -->
@@ -427,6 +427,11 @@
           <button id="btn-switch-player" class="muted-text text-sm font-medium hover:underline py-1 cursor-pointer">Switch Player</button>
           <button id="btn-change-theme" class="muted-text text-sm font-medium hover:underline py-1 cursor-pointer">Change Theme</button>
         </div>
+
+        <div class="mt-4 pt-3 border-t text-xs muted-text flex items-center justify-center gap-1.5" style="border-color: var(--border);">
+          <span id="analytics-status-dot" class="inline-block w-2 h-2 rounded-full bg-amber-500"></span>
+          <span id="analytics-status-badge">Local demo mode • 0 events logged</span>
+        </div>
       </div>
     </section>
 
@@ -516,8 +521,67 @@
 
   </main>
 
+  <!-- Subtle Footer with Local Demo Stats Trigger -->
+  <footer class="w-full py-3 px-4 text-center text-xs muted-text">
+    <span>Anonymous POPIA-safe analytics enabled • No names or student numbers are ever transmitted.</span>
+    <span class="mx-1.5">•</span>
+    <button id="btn-open-demo-stats" type="button" class="font-semibold primary-text hover:underline cursor-pointer">
+      Demo Stats (local)
+    </button>
+  </footer>
+
+  <!-- Local Demo Stats Modal -->
+  <div id="demo-stats-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4">
+    <div class="app-card w-full max-w-lg rounded-2xl p-6 max-h-[85vh] flex flex-col">
+      <div class="flex items-start justify-between gap-4 mb-4">
+        <div>
+          <h3 class="text-lg font-bold">Anonymous Demo Stats (Local Browser)</h3>
+          <p id="demo-stats-subtitle" class="muted-text text-xs mt-0.5"></p>
+        </div>
+        <button id="btn-close-demo-stats" type="button" class="muted-text hover:opacity-80 text-xl font-bold leading-none px-2 py-1 cursor-pointer" aria-label="Close modal">
+          ×
+        </button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 mb-4 text-center">
+        <div class="app-surface rounded-xl p-2.5">
+          <div id="stat-total-events" class="text-lg font-extrabold primary-text">0</div>
+          <div class="text-[11px] muted-text">Events</div>
+        </div>
+        <div class="app-surface rounded-xl p-2.5">
+          <div id="stat-diag-count" class="text-lg font-extrabold primary-text">0</div>
+          <div class="text-[11px] muted-text">Diagnostics</div>
+        </div>
+        <div class="app-surface rounded-xl p-2.5">
+          <div id="stat-round-count" class="text-lg font-extrabold primary-text">0</div>
+          <div class="text-[11px] muted-text">Rounds</div>
+        </div>
+      </div>
+
+      <div id="demo-stats-list" class="app-surface rounded-xl p-3 text-xs overflow-y-auto flex-1 space-y-2 max-h-64 font-mono">
+        <p class="muted-text">No anonymous events recorded yet.</p>
+      </div>
+
+      <div class="flex items-center justify-between gap-3 mt-4 pt-3 border-t" style="border-color: var(--border);">
+        <button id="btn-clear-demo-stats" type="button" class="text-xs font-semibold text-red-600 hover:underline cursor-pointer">
+          Clear Local Queue
+        </button>
+        <button id="btn-close-demo-stats-footer" type="button" class="btn-primary px-5 py-2 rounded-xl text-xs font-bold cursor-pointer">
+          Done
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script>
     (() => {
+      // ============================================================
+      // Anonymous Analytics Configuration (Google Sheets Apps Script)
+      // Paste your deployed Web App URL below. Leave blank "" to queue
+      // anonymous events locally in localStorage ("mms_demo_events").
+      // ============================================================
+      const ANALYTICS_ENDPOINT = "";
+
       // ============================================================
       // Constants & Theme Metadata
       // ============================================================
@@ -624,6 +688,116 @@
       let reportAnimInterval = null;
       let extremeTimeRemainingMs = EXTREME_TIME_LIMIT_MS;
       let toastTimeout = null;
+
+      // ============================================================
+      // POPIA-Safe Anonymous Analytics Tracker
+      // Generates a random visitor ID in localStorage and NEVER sends
+      // names, surnames, or student numbers.
+      // ============================================================
+      const Analytics = {
+        VISITOR_KEY: 'mms_anon_id',
+        EVENTS_KEY: 'mms_demo_events',
+        SESSION_VISIT_KEY: 'mms_visit_logged',
+
+        getVisitorId() {
+          try {
+            let id = localStorage.getItem(this.VISITOR_KEY);
+            if (!id) {
+              const rand = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+              id = `anon_${rand}`;
+              localStorage.setItem(this.VISITOR_KEY, id);
+            }
+            return id;
+          } catch (_) {
+            return 'anon_ephemeral';
+          }
+        },
+
+        getLocalEvents() {
+          try {
+            const raw = localStorage.getItem(this.EVENTS_KEY);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+          } catch (_) {
+            return [];
+          }
+        },
+
+        saveLocalEvent(payload) {
+          try {
+            const events = this.getLocalEvents();
+            events.push(payload);
+            // Keep most recent 200 events locally
+            if (events.length > 200) events.splice(0, events.length - 200);
+            localStorage.setItem(this.EVENTS_KEY, JSON.stringify(events));
+          } catch (_) {
+            // Storage unavailable
+          }
+        },
+
+        clearLocalEvents() {
+          try {
+            localStorage.removeItem(this.EVENTS_KEY);
+          } catch (_) {
+            // Storage unavailable
+          }
+          this.updateBadge();
+        },
+
+        updateBadge() {
+          const badge = document.getElementById('analytics-status-badge');
+          const dot = document.getElementById('analytics-status-dot');
+          if (!badge || !dot) return;
+          const count = this.getLocalEvents().length;
+          if (ANALYTICS_ENDPOINT) {
+            dot.className = 'inline-block w-2 h-2 rounded-full bg-emerald-500';
+            badge.textContent = `Live tracker connected • ${count} local events`;
+          } else {
+            dot.className = 'inline-block w-2 h-2 rounded-full bg-amber-500';
+            badge.textContent = `Local demo mode • ${count} event${count === 1 ? '' : 's'} logged`;
+          }
+        },
+
+        track(eventName, details = {}) {
+          const payload = {
+            event: eventName,
+            visitorId: this.getVisitorId(),
+            timestamp: new Date().toISOString(),
+            ...details
+          };
+
+          // Always record locally for instant "Demo Stats (local)" inspection
+          this.saveLocalEvent(payload);
+          this.updateBadge();
+
+          // Non-blocking POST to Google Apps Script Web App if configured
+          if (ANALYTICS_ENDPOINT) {
+            try {
+              fetch(ANALYTICS_ENDPOINT, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain' },
+                body: JSON.stringify(payload)
+              }).catch(() => {});
+            } catch (_) {
+              // Fail silently so gameplay is never interrupted
+            }
+          }
+        },
+
+        trackVisitOncePerSession() {
+          try {
+            if (!sessionStorage.getItem(this.SESSION_VISIT_KEY)) {
+              sessionStorage.setItem(this.SESSION_VISIT_KEY, '1');
+              this.track('visit', {
+                device: window.innerWidth < 640 ? 'mobile' : 'desktop'
+              });
+            }
+          } catch (_) {
+            this.track('visit');
+          }
+        }
+      };
 
       // ============================================================
       // DOM References
@@ -828,6 +1002,7 @@
         $('menu-level').value = String(Math.min(Math.max(currentLevel, 1), 3));
         $('toggle-sound').checked = SoundManager.enabled;
         refreshMixedModeButton();
+        Analytics.updateBadge();
         showScreen('MENU');
       }
 
@@ -1100,6 +1275,23 @@
           primaryBtn.textContent = 'Continue to Menu';
           replayBtn.classList.add('hidden');
           menuBtn.classList.add('hidden');
+
+          // Identify weakest op anonymously for diagnostic analytics
+          let weakestOp = 'None';
+          let lowestAcc = 101;
+          for (const [op, s] of statsByOp.entries()) {
+            const acc = s.attempts === 0 ? 0 : (s.correct * 100) / s.attempts;
+            if (acc < lowestAcc) {
+              lowestAcc = acc;
+              weakestOp = op;
+            }
+          }
+          Analytics.track('diagnostic_complete', {
+            score,
+            total: roundQuestionCount,
+            avgSpeed: Number(calculateAverageSpeed().toFixed(2)),
+            weakestOp
+          });
         } else if (isPracticeMode) {
           titleEl.textContent = `Practice Summary — ${playerName}`;
           verdictEl.textContent = 'Untimed session complete';
@@ -1107,9 +1299,39 @@
           primaryBtn.textContent = 'Practice Again';
           replayBtn.classList.add('hidden');
           menuBtn.classList.remove('hidden');
+
+          Analytics.track('round_complete', {
+            operation: selectedOperation,
+            level: currentLevel,
+            mode: 'Practice',
+            score,
+            total: roundQuestionCount,
+            accuracy: targetAcc,
+            bestStreak,
+            avgSpeed: Number(calculateAverageSpeed().toFixed(2)),
+            passed: false
+          });
         } else {
           const repeatsLeft = Math.max(0, MAX_REPEATS - getRepeatCount(selectedOperation, currentLevel));
           menuBtn.classList.remove('hidden');
+
+          Analytics.track('round_complete', {
+            operation: selectedOperation,
+            level: currentLevel,
+            mode: selectedOperation === MIXED_MODE ? 'Extreme' : 'Standard',
+            score,
+            total: roundQuestionCount,
+            accuracy: targetAcc,
+            bestStreak,
+            avgSpeed: Number(calculateAverageSpeed().toFixed(2)),
+            passed: lastRoundPassed
+          });
+
+          if (justUnlockedMixed) {
+            Analytics.track('mixed_unlocked', {
+              mode: currentUser ? currentUser.mode : 'NORMAL'
+            });
+          }
 
           if (lastRoundPassed) {
             titleEl.textContent = `Level ${currentLevel} Cleared!`;
@@ -1212,6 +1434,7 @@
         diagnosticCompleted = false;
         repeatCounts.clear();
         passedOperations.clear();
+        Analytics.track('sign_in', { mode });
         showDiagnosticIntro();
       });
 
@@ -1336,6 +1559,72 @@
       });
 
       $('btn-report-menu').addEventListener('click', () => showMenuScreen());
+
+      // ============================================================
+      // Local Demo Stats Modal Events
+      // ============================================================
+      function renderDemoStatsModal() {
+        const events = Analytics.getLocalEvents();
+        const visitorId = Analytics.getVisitorId();
+        const modeText = ANALYTICS_ENDPOINT ? 'Connected to live endpoint' : 'Local queue (ANALYTICS_ENDPOINT is blank)';
+        $('demo-stats-subtitle').textContent = `Visitor ID: ${visitorId} • ${modeText}`;
+        $('stat-total-events').textContent = String(events.length);
+        $('stat-diag-count').textContent = String(events.filter((e) => e.event === 'diagnostic_complete').length);
+        $('stat-round-count').textContent = String(events.filter((e) => e.event === 'round_complete').length);
+
+        const list = $('demo-stats-list');
+        if (events.length === 0) {
+          list.innerHTML = '<p class="muted-text">No anonymous events recorded yet.</p>';
+          return;
+        }
+        list.innerHTML = events
+          .slice()
+          .reverse()
+          .map((ev) => {
+            const time = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString() : '';
+            const details = Object.entries(ev)
+              .filter(([k]) => !['event', 'visitorId', 'timestamp'].includes(k))
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(', ');
+            return `<div class="p-2 rounded-lg border" style="border-color: var(--border); background-color: var(--card);">
+              <div class="flex justify-between font-bold">
+                <span class="primary-text">${ev.event}</span>
+                <span class="muted-text font-normal">${time}</span>
+              </div>
+              ${details ? `<div class="muted-text mt-0.5 break-all">${details}</div>` : ''}
+            </div>`;
+          })
+          .join('');
+      }
+
+      function openDemoStatsModal() {
+        renderDemoStatsModal();
+        const modal = $('demo-stats-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      function closeDemoStatsModal() {
+        const modal = $('demo-stats-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      $('btn-open-demo-stats').addEventListener('click', openDemoStatsModal);
+      $('btn-close-demo-stats').addEventListener('click', closeDemoStatsModal);
+      $('btn-close-demo-stats-footer').addEventListener('click', closeDemoStatsModal);
+      $('demo-stats-modal').addEventListener('click', (e) => {
+        if (e.target === $('demo-stats-modal')) closeDemoStatsModal();
+      });
+      $('btn-clear-demo-stats').addEventListener('click', () => {
+        Analytics.clearLocalEvents();
+        renderDemoStatsModal();
+        showToast('Local demo event queue cleared.');
+      });
+
+      // Initialize anonymous visit tracking & status badge on load
+      Analytics.trackVisitOncePerSession();
+      Analytics.updateBadge();
     })();
   </script>
 </body>
